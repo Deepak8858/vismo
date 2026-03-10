@@ -118,8 +118,15 @@ func ownersForField(mf []metav1.ManagedFieldsEntry, fieldPath string) ([]FieldOw
 
 		if fieldExistsInFieldsV1(fieldsMap, parts) {
 			var t time.Time
-			if entry.Time != nil {
+			hasTimestamp := entry.Time != nil
+			if hasTimestamp {
 				t = entry.Time.Time
+			} else {
+				slog.Warn("managedFields entry has no timestamp - sort order may be unreliable",
+					"manager", entry.Manager,
+					"operation", entry.Operation,
+					"field", fieldPath,
+				)
 			}
 			slog.Debug("manager claims ownership of field",
 				"manager", entry.Manager,
@@ -128,10 +135,11 @@ func ownersForField(mf []metav1.ManagedFieldsEntry, fieldPath string) ([]FieldOw
 				"api_version", entry.APIVersion,
 			)
 			owners = append(owners, FieldOwner{
-				Manager:    entry.Manager,
-				Operation:  string(entry.Operation),
-				Time:       t,
-				APIVersion: entry.APIVersion,
+				Manager:      entry.Manager,
+				Operation:    string(entry.Operation),
+				Time:         t,
+				APIVersion:   entry.APIVersion,
+				HasTimestamp: hasTimestamp,
 			})
 		} else {
 			slog.Debug("manager does not claim field", "manager", entry.Manager, "field", fieldPath)

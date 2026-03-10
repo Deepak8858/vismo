@@ -110,6 +110,46 @@ func TestParseOwners_MultipleManagers_NewestFirst(t *testing.T) {
 	}
 }
 
+func TestParseOwners_NoTimestamp(t *testing.T) {
+	obj := &unstructured.Unstructured{
+		Object: map[string]interface{}{
+			"spec": map[string]interface{}{
+				"replicas": int64(2),
+			},
+		},
+	}
+	obj.SetManagedFields([]metav1.ManagedFieldsEntry{
+		{
+			Manager:   "some-controller",
+			Operation: metav1.ManagedFieldsOperationApply,
+			// Time intentionally omitted (nil)
+			FieldsV1: fieldsV1(t, map[string]interface{}{
+				"f:spec": map[string]interface{}{
+					"f:replicas": map[string]interface{}{},
+				},
+			}),
+		},
+	})
+
+	trace, err := managedfields.ParseOwners(obj, "spec.replicas")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(trace.Owners) != 1 {
+		t.Fatalf("expected 1 owner, got %d", len(trace.Owners))
+	}
+	owner := trace.Owners[0]
+	if owner.Manager != "some-controller" {
+		t.Errorf("manager = %q, want some-controller", owner.Manager)
+	}
+	if owner.HasTimestamp {
+		t.Error("HasTimestamp should be false for entry with nil Time")
+	}
+	if !owner.Time.IsZero() {
+		t.Error("Time should be zero when entry has no timestamp")
+	}
+}
+
 func TestParseOwners_EmptyManagedFields(t *testing.T) {
 	obj := &unstructured.Unstructured{Object: map[string]interface{}{}}
 	trace, err := managedfields.ParseOwners(obj, "spec.replicas")

@@ -4,10 +4,11 @@ import "time"
 
 // FieldOwner represents a single manager entry from managedFields.
 type FieldOwner struct {
-	Manager    string
-	Operation  string
-	Time       time.Time
-	APIVersion string
+	Manager      string
+	Operation    string
+	Time         time.Time
+	APIVersion   string
+	HasTimestamp bool // false when the managedFields entry had no time field
 }
 
 // FieldBlame holds the final ownership attribution for a single field path.

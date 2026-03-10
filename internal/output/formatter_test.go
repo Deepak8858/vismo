@@ -71,6 +71,21 @@ func TestRenderFieldTrace(t *testing.T) {
 	}
 }
 
+func TestRenderFieldTrace_NoTimestamp(t *testing.T) {
+	f, buf := newFormatter()
+	f.RenderFieldTrace(&managedfields.FieldTrace{
+		FieldPath:  "spec.replicas",
+		FinalValue: int64(2),
+		Owners: []managedfields.FieldOwner{
+			{Manager: "some-controller", Operation: "Apply", HasTimestamp: false},
+		},
+	})
+	out := buf.String()
+	if !strings.Contains(out, "sort order may be unreliable") {
+		t.Errorf("expected no-timestamp warning in output: %s", out)
+	}
+}
+
 func TestRenderFieldTrace_WithNote(t *testing.T) {
 	f, buf := newFormatter()
 	f.RenderFieldTrace(&managedfields.FieldTrace{
@@ -194,6 +209,22 @@ func TestRenderBlame_Table(t *testing.T) {
 	// Non-TTY
 	if strings.Contains(out, "\033[") {
 		t.Errorf("non-TTY output should not contain ANSI codes: %s", out)
+	}
+}
+
+func TestRenderBlame_Table_NoTimestamp(t *testing.T) {
+	f, buf := newFormatter()
+	blames := []managedfields.FieldBlame{
+		{
+			FieldPath: "spec.replicas",
+			Owner:     managedfields.FieldOwner{Manager: "some-controller", Operation: "Apply", HasTimestamp: false},
+			HasOwner:  true,
+		},
+	}
+	f.RenderBlame(blames, nil, "", "table")
+	out := buf.String()
+	if !strings.Contains(out, "(no timestamp)") {
+		t.Errorf("expected (no timestamp) in blame table output: %s", out)
 	}
 }
 

@@ -123,6 +123,8 @@ func (f *TextFormatter) RenderFieldTrace(trace *managedfields.FieldTrace) {
 		fmt.Fprintf(f.w, "   Operation: %s\n", o.Operation)
 		if !o.Time.IsZero() {
 			fmt.Fprintf(f.w, "   Timestamp: %s\n", o.Time.Format("2006-01-02T15:04:05Z"))
+		} else if !o.HasTimestamp {
+			fmt.Fprintln(f.w, "   Timestamp: (none - sort order may be unreliable)")
 		}
 		if o.APIVersion != "" {
 			fmt.Fprintf(f.w, "   APIVersion: %s\n", o.APIVersion)
@@ -209,6 +211,8 @@ func (f *TextFormatter) RenderBlame(blames []managedfields.FieldBlame, objData m
 			manager = "(unowned)"
 		} else if !b.Owner.Time.IsZero() {
 			ts = b.Owner.Time.Format("2006-01-02T15:04:05Z")
+		} else if !b.Owner.HasTimestamp {
+			ts = "(no timestamp)"
 		}
 
 		color := ColorForManager(manager)
