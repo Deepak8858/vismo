@@ -32,32 +32,31 @@ To use vismo you need to have Go 1.25 or later installed. You also need to be ab
 
 ```bash
 # Fetch a deployment and see who manages it
-
 vismo get deploy/api -n production
 
 # You can also use the form, which works like kubectl
-
 vismo get deployment/api -n production
 
 # If you want to know who last set the spec.replicas field and when
-
 vismo get deploy/api -n production --field spec.replicas
 
-# List all deployments in a namespace
+# Get the same information as a JSON object (pipeable to jq)
+vismo get deploy/api -n production --field spec.replicas -o json
 
+# List all deployments in a namespace
 vismo get deployments -n production
 
 # Print the version of vismo
-
 vismo version
 
 # See who owns every single field in a deployment - all at once
-
 vismo blame deploy/api -n production
 
 # Same thing but rendered as an annotated tree with inline comments
-
 vismo blame deploy/api -n production -o annotated
+
+# Blame output as JSON
+vismo blame deploy/api -n production -o json
 ```
 
 ### Flags
@@ -67,7 +66,8 @@ vismo blame deploy/api -n production -o annotated
 | `--namespace` | `-n` | - | The Kubernetes namespace to use |
 | `--all-namespaces` | `-A` | `false` | Whether to query across all namespaces |
 | `--field` | - | - | The field path to trace ownership, like `spec.replicas` (only on `get`) |
-| `--output` | `-o` | `table` | Output format for `blame`: `table` for a clean aligned table, `annotated` for a YAML-like tree with inline comments |
+| `--output` | `-o` | `text` | Output format for `get`: `text` for human-readable output, `json` for a machine-readable JSON object |
+| `--output` | `-o` | `table` | Output format for `blame`: `table` for a clean aligned table, `annotated` for a YAML-like tree with inline comments, `json` for a machine-readable JSON object |
 | `--kubeconfig` | - | `~/.kube/config` | The path to your kubeconfig file |
 | `--log-level` | - | `warn` | How much log output you want: `debug`, `info`, `warn`, or `error` |
 
@@ -75,49 +75,85 @@ vismo blame deploy/api -n production -o annotated
 
 ## Example output
 
+```bash
+vismo get deploy/api -n production --field spec.replicas
 ```
 
+```
 --- Resource YAML ---
-
 apiVersion: apps/v1
-
 kind: Deployment
-
 ...
 
 --- Detected Sources ---
-
-1. Type: Helm
-
-Name: api
-
-chart: api-2.1.0
+  1. Type: Helm
+     Name: api
+     chart: api-2.1.0
 
 --- Field Ownership Trace ---
-
 Field: spec.replicas
-
 Final Value: 5
 
 Ownership Trace (based on managedFields):
-
 1. Manager: 'kubectl-scale'
-
-Operation: Update
-
-Timestamp: 2023-10-27T10:00:05Z
-
-(This is the final owner of the value)
+   Operation: Update
+   Timestamp: 2023-10-27T10:00:05Z
+   (This is the final owner of the value)
 
 2. Manager: 'helm'
-
-Operation: Update
-
-Timestamp: 2023-10-27T09:30:12Z
-
+   Operation: Update
+   Timestamp: 2023-10-27T09:30:12Z
 ```
 
 Here is what happened: Helm originally set the replicas field, but then `kubectl scale` ran later and overwrote it to 5. That is the final value, and `kubectl-scale` is the final owner. vismo read all of this from `managedFields` so you did not have to.
+
+If you want to pipe the result into `jq` or process it in a script, add `-o json`:
+
+```bash
+vismo get deploy/api -n production --field spec.replicas -o json
+```
+
+```json
+{
+  "resource": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "name": "api",
+      "namespace": "production"
+    }
+  },
+  "sources": [
+    {
+      "type": "Helm",
+      "name": "api",
+      "details": {
+        "chart": "api-2.1.0"
+      }
+    }
+  ],
+  "fieldTrace": {
+    "fieldPath": "spec.replicas",
+    "finalValue": 5,
+    "owners": [
+      {
+        "manager": "kubectl-scale",
+        "operation": "Update",
+        "time": "2023-10-27T10:00:05Z",
+        "apiVersion": "apps/v1",
+        "hasTimestamp": true
+      },
+      {
+        "manager": "helm",
+        "operation": "Update",
+        "time": "2023-10-27T09:30:12Z",
+        "apiVersion": "apps/v1",
+        "hasTimestamp": true
+      }
+    ]
+  }
+}
+```
 
 ---
 
@@ -176,9 +212,7 @@ If a resource has no `managedFields` at all (which can happen on older clusters 
 If you get stuck you can run vismo with `--log-level=debug` to see every step it takes. This includes which API calls it makes, how the GVR is resolved, and which `managedFields` entries are scanned.
 
 ```bash
-
 vismo get deploy/api -n production --log-level=debug
-
 ```
 
 ---

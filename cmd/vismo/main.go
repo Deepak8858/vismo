@@ -68,13 +68,15 @@ func newVersionCmd() *cobra.Command {
 
 func newGetCmd(cfg *config.Config) *cobra.Command {
 	var fieldPath string
+	var outputFormat string
 
 	cmd := &cobra.Command{
 		Use:   "get <resource>[/<name>]",
 		Short: "Get a Kubernetes resource and trace its configuration origin",
 		Example: `  vismo get deploy/api -n production
   vismo get deployment/api -n production --field spec.replicas
-  vismo get pods -n kube-system`,
+  vismo get pods -n kube-system
+  vismo get deploy/api -n production -o json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -116,7 +118,17 @@ func newGetCmd(cfg *config.Config) *cobra.Command {
 				}
 			}
 
-			formatter := output.NewTextFormatter(os.Stdout)
+			var formatter output.Formatter
+			switch outputFormat {
+			case "json":
+				jf := output.NewJSONFormatter(os.Stdout)
+				defer jf.Flush()
+				formatter = jf
+			case "text", "":
+				formatter = output.NewTextFormatter(os.Stdout)
+			default:
+				return fmt.Errorf("unknown output format %q - use text or json", outputFormat)
+			}
 
 			// Single resource
 			if name != "" {
@@ -183,6 +195,7 @@ func newGetCmd(cfg *config.Config) *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&fieldPath, "field", "", "Field path to trace ownership (e.g. spec.replicas)")
+	cmd.Flags().StringVarP(&outputFormat, "output", "o", "text", "Output format: text or json")
 	return cmd
 }
 
@@ -198,8 +211,8 @@ func newBlameCmd(cfg *config.Config) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
-			if outputFmt != "table" && outputFmt != "annotated" {
-				return fmt.Errorf("unknown output format %q - use table or annotated", outputFmt)
+			if outputFmt != "table" && outputFmt != "annotated" && outputFmt != "json" {
+				return fmt.Errorf("unknown output format %q - use table, annotated, or json", outputFmt)
 			}
 
 			slog.Debug("blame command invoked", "args", args, "namespace", cfg.Namespace, "output", outputFmt)
@@ -240,13 +253,21 @@ func newBlameCmd(cfg *config.Config) *cobra.Command {
 				note = "managedFields is empty - ownership data unavailable (cluster may have server-side apply disabled)"
 			}
 
-			formatter := output.NewTextFormatter(os.Stdout)
+			var formatter output.Formatter
+			switch outputFmt {
+			case "json":
+				jf := output.NewJSONFormatter(os.Stdout)
+				defer jf.Flush()
+				formatter = jf
+			default:
+				formatter = output.NewTextFormatter(os.Stdout)
+			}
 			formatter.RenderBlame(blames, obj.Object, note, outputFmt)
 			return nil
 		},
 	}
 
-	cmd.Flags().StringVarP(&outputFmt, "output", "o", "table", "Output format: table or annotated")
+	cmd.Flags().StringVarP(&outputFmt, "output", "o", "table", "Output format: table, annotated, or json")
 	return cmd
 }
 
