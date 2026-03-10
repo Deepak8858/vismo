@@ -150,3 +150,116 @@ func TestRenderResourceList_Empty(t *testing.T) {
 		t.Errorf("expected empty output for empty list, got: %s", buf.String())
 	}
 }
+
+func TestRenderBlame_Table(t *testing.T) {
+	f, buf := newFormatter()
+	ts, _ := time.Parse(time.RFC3339, "2024-01-15T14:22:05Z")
+	blames := []managedfields.FieldBlame{
+		{
+			FieldPath: "spec.replicas",
+			Owner:     managedfields.FieldOwner{Manager: "kubectl-scale", Operation: "Update", Time: ts},
+			HasOwner:  true,
+		},
+		{
+			FieldPath: "spec.selector.matchLabels.app",
+			Owner:     managedfields.FieldOwner{Manager: "helm", Operation: "Apply"},
+			HasOwner:  true,
+		},
+		{
+			FieldPath: "spec.unknown",
+			HasOwner:  false,
+		},
+	}
+	f.RenderBlame(blames, nil, "", "table")
+	out := buf.String()
+
+	if !strings.Contains(out, "Field Blame") {
+		t.Errorf("expected header: %s", out)
+	}
+	if !strings.Contains(out, "FIELD") || !strings.Contains(out, "MANAGER") {
+		t.Errorf("expected column headers: %s", out)
+	}
+	if !strings.Contains(out, "spec.replicas") {
+		t.Errorf("expected spec.replicas: %s", out)
+	}
+	if !strings.Contains(out, "kubectl-scale") {
+		t.Errorf("expected kubectl-scale: %s", out)
+	}
+	if !strings.Contains(out, "2024-01-15T14:22:05Z") {
+		t.Errorf("expected timestamp: %s", out)
+	}
+	if !strings.Contains(out, "(unowned)") {
+		t.Errorf("expected (unowned) for field with no owner: %s", out)
+	}
+	// Non-TTY
+	if strings.Contains(out, "\033[") {
+		t.Errorf("non-TTY output should not contain ANSI codes: %s", out)
+	}
+}
+
+func TestRenderBlame_Table_Note(t *testing.T) {
+	f, buf := newFormatter()
+	f.RenderBlame(nil, nil, "managedFields is empty", "table")
+	out := buf.String()
+	if !strings.Contains(out, "managedFields is empty") {
+		t.Errorf("expected note in output: %s", out)
+	}
+}
+
+func TestRenderBlame_Annotated(t *testing.T) {
+	f, buf := newFormatter()
+	ts, _ := time.Parse(time.RFC3339, "2024-01-15T14:22:05Z")
+	blames := []managedfields.FieldBlame{
+		{
+			FieldPath: "spec.replicas",
+			Owner:     managedfields.FieldOwner{Manager: "kubectl-scale", Operation: "Update", Time: ts},
+			HasOwner:  true,
+		},
+		{
+			FieldPath: "spec.selector.matchLabels.app",
+			Owner:     managedfields.FieldOwner{Manager: "helm", Operation: "Apply"},
+			HasOwner:  true,
+		},
+	}
+	objData := map[string]interface{}{
+		"spec": map[string]interface{}{
+			"replicas": int64(5),
+			"selector": map[string]interface{}{
+				"matchLabels": map[string]interface{}{
+					"app": "api",
+				},
+			},
+		},
+	}
+	f.RenderBlame(blames, objData, "", "annotated")
+	out := buf.String()
+
+	if !strings.Contains(out, "Field Blame (annotated)") {
+		t.Errorf("expected annotated header: %s", out)
+	}
+	if !strings.Contains(out, "kubectl-scale") {
+		t.Errorf("expected kubectl-scale annotation: %s", out)
+	}
+	if !strings.Contains(out, "helm") {
+		t.Errorf("expected helm annotation: %s", out)
+	}
+	if !strings.Contains(out, "replicas: 5") {
+		t.Errorf("expected replicas leaf value: %s", out)
+	}
+	if !strings.Contains(out, "app: api") {
+		t.Errorf("expected app leaf value: %s", out)
+	}
+	// Non-TTY
+	if strings.Contains(out, "\033[") {
+		t.Errorf("non-TTY output should not contain ANSI codes: %s", out)
+	}
+}
+
+func TestRenderBlame_Annotated_Note(t *testing.T) {
+	f, buf := newFormatter()
+	f.RenderBlame(nil, nil, "managedFields is empty", "annotated")
+	out := buf.String()
+	if !strings.Contains(out, "managedFields is empty") {
+		t.Errorf("expected note in annotated output: %s", out)
+	}
+}

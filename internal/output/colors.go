@@ -1,6 +1,9 @@
 package output
 
-import "hash/fnv"
+import (
+	"hash/fnv"
+	"strings"
+)
 
 // Namespace color palette using ANSI 256-color codes.
 // These colors are chosen for good visibility on both light and dark terminals.
@@ -17,6 +20,32 @@ var namespaceColors = []string{
 
 // ColorReset is the ANSI escape code to reset text formatting.
 const ColorReset = "\033[0m"
+
+// Manager colour palette for the blame table.
+const (
+	colorCyan   = "\033[36m"
+	colorGreen  = "\033[32m"
+	colorYellow = "\033[33m"
+	colorRed    = "\033[31m"
+)
+
+// ColorForManager returns an ANSI colour code for a manager name.
+// helm → cyan, argocd/flux → green, kustomize → yellow, kubectl-* → red.
+func ColorForManager(manager string) string {
+	lower := strings.ToLower(manager)
+	switch {
+	case strings.Contains(lower, "helm"):
+		return colorCyan
+	case strings.Contains(lower, "argocd") || strings.Contains(lower, "flux"):
+		return colorGreen
+	case strings.Contains(lower, "kustomize"):
+		return colorYellow
+	case strings.HasPrefix(lower, "kubectl"):
+		return colorRed
+	default:
+		return ""
+	}
+}
 
 // ColorForNamespace returns a deterministic ANSI color code for a namespace.
 // The same namespace always maps to the same color using FNV-1a hashing.

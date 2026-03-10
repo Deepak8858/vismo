@@ -10,6 +10,13 @@ type FieldOwner struct {
 	APIVersion string
 }
 
+// FieldBlame holds the final ownership attribution for a single field path.
+type FieldBlame struct {
+	FieldPath string
+	Owner     FieldOwner // most recent manager (zero value = no owner found)
+	HasOwner  bool
+}
+
 // FieldTrace holds the resolved ownership for a specific field path.
 type FieldTrace struct {
 	FieldPath  string

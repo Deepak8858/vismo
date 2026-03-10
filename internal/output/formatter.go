@@ -3,7 +3,10 @@ package output
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"sort"
+	"strings"
 
 	"github.com/Veinar/vismo/internal/managedfields"
 	"github.com/Veinar/vismo/internal/source"
@@ -21,6 +24,7 @@ type Formatter interface {
 	RenderSources(result *source.AnalysisResult)
 	RenderFieldTrace(trace *managedfields.FieldTrace)
 	RenderResourceList(items []ResourceListItem, showNamespace bool)
+	RenderBlame(blames []managedfields.FieldBlame, objData map[string]interface{}, note string, outputFmt string)
 }
 
 // TextFormatter renders human-readable text with optional ANSI colouring when stdout is a TTY.
@@ -80,6 +84,13 @@ func (f *TextFormatter) RenderSources(result *source.AnalysisResult) {
 
 // RenderFieldTrace prints the managedFields ownership trace.
 func (f *TextFormatter) RenderFieldTrace(trace *managedfields.FieldTrace) {
+	slog.Debug("RenderFieldTrace called",
+		"field", trace.FieldPath,
+		"owners", len(trace.Owners),
+		"has_note", trace.Note != "",
+		"tty", f.isTTY,
+	)
+
 	f.header("Field Ownership Trace")
 	fmt.Fprintf(f.w, "Field: %s\n", trace.FieldPath)
 	if trace.FinalValue != nil {
@@ -90,13 +101,25 @@ func (f *TextFormatter) RenderFieldTrace(trace *managedfields.FieldTrace) {
 	fmt.Fprintln(f.w)
 
 	if trace.Note != "" {
+		slog.Debug("RenderFieldTrace: note path taken, skipping owner list", "note", trace.Note)
 		fmt.Fprintf(f.w, "Note: %s\n", trace.Note)
 		return
 	}
 
 	fmt.Fprintln(f.w, "Ownership Trace (based on managedFields):")
 	for i, o := range trace.Owners {
-		fmt.Fprintf(f.w, "%d. Manager: '%s'\n", i+1, o.Manager)
+		color := ColorForManager(o.Manager)
+		slog.Debug("RenderFieldTrace: rendering owner",
+			"index", i,
+			"manager", o.Manager,
+			"operation", o.Operation,
+			"color_applied", f.isTTY && color != "",
+		)
+		managerLabel := o.Manager
+		if f.isTTY && color != "" {
+			managerLabel = color + o.Manager + ColorReset
+		}
+		fmt.Fprintf(f.w, "%d. Manager: '%s'\n", i+1, managerLabel)
 		fmt.Fprintf(f.w, "   Operation: %s\n", o.Operation)
 		if !o.Time.IsZero() {
 			fmt.Fprintf(f.w, "   Timestamp: %s\n", o.Time.Format("2006-01-02T15:04:05Z"))
@@ -108,6 +131,153 @@ func (f *TextFormatter) RenderFieldTrace(trace *managedfields.FieldTrace) {
 			fmt.Fprintln(f.w, "   (This is the final owner of the value)")
 		}
 		fmt.Fprintln(f.w)
+	}
+}
+
+// RenderBlame prints a field-by-field ownership map derived from managedFields.
+// outputFmt is "table" (default) or "annotated".
+// note is printed instead of the table/tree when managedFields is empty.
+func (f *TextFormatter) RenderBlame(blames []managedfields.FieldBlame, objData map[string]interface{}, note string, outputFmt string) {
+	slog.Debug("RenderBlame called",
+		"fields", len(blames),
+		"has_note", note != "",
+		"output_fmt", outputFmt,
+		"tty", f.isTTY,
+	)
+
+	if outputFmt == "annotated" {
+		f.header("Field Blame (annotated)")
+	} else {
+		f.header("Field Blame")
+	}
+	fmt.Fprintln(f.w)
+
+	if note != "" {
+		slog.Debug("RenderBlame: note path taken, skipping output", "note", note)
+		fmt.Fprintf(f.w, "Note: %s\n", note)
+		return
+	}
+
+	if outputFmt == "annotated" {
+		slog.Debug("RenderBlame: rendering annotated tree", "blame_map_size", len(blames))
+		blameMap := make(map[string]managedfields.FieldBlame, len(blames))
+		for _, b := range blames {
+			blameMap[b.FieldPath] = b
+		}
+		f.renderAnnotated(objData, blameMap, "", 0)
+		return
+	}
+
+	// Table mode - compute column widths first.
+	const (
+		hField     = "FIELD"
+		hManager   = "MANAGER"
+		hOperation = "OPERATION"
+		hTimestamp = "TIMESTAMP"
+	)
+	wField, wManager, wOp := len(hField), len(hManager), len(hOperation)
+	for _, b := range blames {
+		if l := len(b.FieldPath); l > wField {
+			wField = l
+		}
+		manager := b.Owner.Manager
+		if !b.HasOwner {
+			manager = "(unowned)"
+		}
+		if l := len(manager); l > wManager {
+			wManager = l
+		}
+		if l := len(b.Owner.Operation); l > wOp {
+			wOp = l
+		}
+	}
+	slog.Debug("RenderBlame: column widths computed",
+		"w_field", wField,
+		"w_manager", wManager,
+		"w_operation", wOp,
+	)
+
+	rowFmt := fmt.Sprintf("%%-%ds  %%-%ds  %%-%ds  %%s\n", wField, wManager, wOp)
+	fmt.Fprintf(f.w, rowFmt, hField, hManager, hOperation, hTimestamp)
+	fmt.Fprintln(f.w)
+
+	for _, b := range blames {
+		manager := b.Owner.Manager
+		ts := ""
+		op := b.Owner.Operation
+		if !b.HasOwner {
+			manager = "(unowned)"
+		} else if !b.Owner.Time.IsZero() {
+			ts = b.Owner.Time.Format("2006-01-02T15:04:05Z")
+		}
+
+		color := ColorForManager(manager)
+		slog.Debug("RenderBlame: rendering row",
+			"field", b.FieldPath,
+			"manager", manager,
+			"has_owner", b.HasOwner,
+			"color_applied", f.isTTY && color != "",
+		)
+		if f.isTTY && color != "" {
+			fmt.Fprintf(f.w, fmt.Sprintf("%%-%ds  %s%%-%ds%s  %%-%ds  %%s\n", wField, color, wManager, ColorReset, wOp),
+				b.FieldPath, manager, op, ts)
+			continue
+		}
+		fmt.Fprintf(f.w, rowFmt, b.FieldPath, manager, op, ts)
+	}
+}
+
+// renderAnnotated recursively walks objData and prints a YAML-like tree with
+// inline blame comments on leaf values.
+func (f *TextFormatter) renderAnnotated(obj map[string]interface{}, blameMap map[string]managedfields.FieldBlame, prefix string, depth int) {
+	indent := strings.Repeat("  ", depth)
+
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	for _, k := range keys {
+		v := obj[k]
+		path := k
+		if prefix != "" {
+			path = prefix + "." + k
+		}
+
+		switch tv := v.(type) {
+		case map[string]interface{}:
+			fmt.Fprintf(f.w, "%s%s:\n", indent, k)
+			f.renderAnnotated(tv, blameMap, path, depth+1)
+
+		case []interface{}:
+			fmt.Fprintf(f.w, "%s%s:\n", indent, k)
+			for _, item := range tv {
+				itemMap, ok := item.(map[string]interface{})
+				if !ok {
+					fmt.Fprintf(f.w, "%s  - %v\n", indent, item)
+					continue
+				}
+				// Use the "name" field as the k: discriminator when available.
+				itemPrefix := path
+				if name, ok := itemMap["name"].(string); ok {
+					itemPrefix = path + "[name=" + name + "]"
+				}
+				fmt.Fprintf(f.w, "%s  -\n", indent)
+				f.renderAnnotated(itemMap, blameMap, itemPrefix, depth+2)
+			}
+
+		default:
+			annotation := ""
+			if b, ok := blameMap[path]; ok && b.HasOwner {
+				ts := ""
+				if !b.Owner.Time.IsZero() {
+					ts = b.Owner.Time.Format("2006-01-02T15:04:05Z")
+				}
+				annotation = fmt.Sprintf("  # %s • %s • %s", b.Owner.Manager, b.Owner.Operation, ts)
+			}
+			fmt.Fprintf(f.w, "%s%s: %v%s\n", indent, k, tv, annotation)
+		}
 	}
 }
 

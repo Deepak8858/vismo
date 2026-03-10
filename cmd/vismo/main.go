@@ -44,6 +44,7 @@ func main() {
 	root.PersistentFlags().StringVar(&cfg.Kubeconfig, "kubeconfig", "", "Path to kubeconfig (default: $KUBECONFIG or ~/.kube/config)")
 
 	root.AddCommand(newGetCmd(cfg))
+	root.AddCommand(newBlameCmd(cfg))
 	root.AddCommand(newVersionCmd())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -182,6 +183,70 @@ func newGetCmd(cfg *config.Config) *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&fieldPath, "field", "", "Field path to trace ownership (e.g. spec.replicas)")
+	return cmd
+}
+
+func newBlameCmd(cfg *config.Config) *cobra.Command {
+	var outputFmt string
+
+	cmd := &cobra.Command{
+		Use:   "blame <resource>/<name>",
+		Short: "Show field-by-field ownership for a resource (git blame for Kubernetes)",
+		Example: `  vismo blame deploy/api -n production
+  vismo blame deploy/api -n production -o annotated`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+
+			if outputFmt != "table" && outputFmt != "annotated" {
+				return fmt.Errorf("unknown output format %q - use table or annotated", outputFmt)
+			}
+
+			slog.Debug("blame command invoked", "args", args, "namespace", cfg.Namespace, "output", outputFmt)
+
+			client, err := k8s.NewClient(cfg.Kubeconfig)
+			if err != nil {
+				return fmt.Errorf("connect to cluster: %w", err)
+			}
+
+			resourceType, name := k8s.ParseResourceArg(args[0])
+			if name == "" {
+				return fmt.Errorf("blame requires a resource name, e.g. deploy/api")
+			}
+
+			gvr, err := k8s.ResolveGVR(ctx, client.Mapper(), resourceType)
+			if err != nil {
+				return err
+			}
+
+			obj, err := client.GetResource(ctx, gvr, name, cfg.Namespace)
+			if err != nil {
+				return err
+			}
+			slog.Info("resource fetched for blame",
+				"kind", obj.GetKind(),
+				"name", obj.GetName(),
+				"namespace", obj.GetNamespace(),
+				"managed_fields_count", len(obj.GetManagedFields()),
+			)
+
+			blames, err := managedfields.BlameResource(obj)
+			if err != nil {
+				return fmt.Errorf("blame resource: %w", err)
+			}
+
+			note := ""
+			if blames == nil {
+				note = "managedFields is empty - ownership data unavailable (cluster may have server-side apply disabled)"
+			}
+
+			formatter := output.NewTextFormatter(os.Stdout)
+			formatter.RenderBlame(blames, obj.Object, note, outputFmt)
+			return nil
+		},
+	}
+
+	cmd.Flags().StringVarP(&outputFmt, "output", "o", "table", "Output format: table or annotated")
 	return cmd
 }
 

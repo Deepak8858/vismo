@@ -12,6 +12,8 @@ The vismo tool is really helpful when you want to know where your live Kubernete
 
 - Vismo traces field ownership. For example if you want to know who last changed the spec.replicas field vismo can tell you. It does this by looking at the Kubernetes managedFields.
 
+- Vismo can blame an entire resource at once. Instead of asking about one field at a time you can get a full picture - every field, every owner, all in one go. Think of it like `git blame` but for your live Kubernetes objects.
+
 ---
 
 ## Installation
@@ -48,6 +50,14 @@ vismo get deployments -n production
 # Print the version of vismo
 
 vismo version
+
+# See who owns every single field in a deployment - all at once
+
+vismo blame deploy/api -n production
+
+# Same thing but rendered as an annotated tree with inline comments
+
+vismo blame deploy/api -n production -o annotated
 ```
 
 ### Flags
@@ -56,7 +66,8 @@ vismo version
 |------|-------|---------|-------------|
 | `--namespace` | `-n` | - | The Kubernetes namespace to use |
 | `--all-namespaces` | `-A` | `false` | Whether to query across all namespaces |
-| `--field` | - | - | The field path to trace ownership, like `spec.replicas` |
+| `--field` | - | - | The field path to trace ownership, like `spec.replicas` (only on `get`) |
+| `--output` | `-o` | `table` | Output format for `blame`: `table` for a clean aligned table, `annotated` for a YAML-like tree with inline comments |
 | `--kubeconfig` | - | `~/.kube/config` | The path to your kubeconfig file |
 | `--log-level` | - | `warn` | How much log output you want: `debug`, `info`, `warn`, or `error` |
 
@@ -107,6 +118,56 @@ Timestamp: 2023-10-27T09:30:12Z
 ```
 
 Here is what happened: Helm originally set the replicas field, but then `kubectl scale` ran later and overwrote it to 5. That is the final value, and `kubectl-scale` is the final owner. vismo read all of this from `managedFields` so you did not have to.
+
+---
+
+## vismo blame - the full picture at once
+
+Sometimes you do not know which field to ask about. You just know something is wrong and you want to understand who touched what. That is exactly what `blame` is for.
+
+```bash
+vismo blame deploy/api -n production
+```
+
+```
+--- Field Blame ---
+
+FIELD                                              MANAGER          OPERATION  TIMESTAMP
+metadata.annotations.kubectl.kubernetes.io/...    kubectl-client   Update     2024-01-10T08:00:00Z
+spec.replicas                                      kubectl-scale    Update     2024-01-15T14:22:05Z
+spec.selector.matchLabels.app                      helm             Apply      2024-01-08T10:00:00Z
+spec.template.metadata.labels.app                 helm             Apply      2024-01-08T10:00:00Z
+spec.template.spec.containers[name=api].image     helm             Apply      2024-01-08T10:00:00Z
+```
+
+Every field in one table. The manager shown is always the one who wrote it most recently, so if two tools have touched the same field you see who won.
+
+If you prefer to see the actual values alongside the owners, use `-o annotated`:
+
+```bash
+vismo blame deploy/api -n production -o annotated
+```
+
+```
+--- Field Blame (annotated) ---
+
+spec:
+  replicas: 5                          # kubectl-scale • Update • 2024-01-15T14:22:05Z
+  selector:
+    matchLabels:
+      app: api                         # helm • Apply • 2024-01-08T10:00:00Z
+  template:
+    metadata:
+      labels:
+        app: api                       # helm • Apply • 2024-01-08T10:00:00Z
+    spec:
+      containers:
+        - image: api:v2                # helm • Apply • 2024-01-08T10:00:00Z
+```
+
+This view is not valid YAML - it is a human-readable tree meant for eyeballing. Fields without a known owner are shown without any comment. It is a fast way to scan a resource and immediately spot anything that does not look right.
+
+If a resource has no `managedFields` at all (which can happen on older clusters or with certain flags) vismo tells you clearly instead of showing an empty table.
 
 ---
 
