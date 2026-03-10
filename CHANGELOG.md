@@ -38,4 +38,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `.golangci.yml` with `errcheck`, `govet`, `staticcheck`, and `unused` linters
 - GitHub Actions CI workflow - runs `go vet`, `go test -race`, build smoke-test, and `golangci-lint` on every push and pull request
 - GitHub Actions Release workflow - builds statically linked binaries for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64` on every `v*.*.*` tag; publishes a GitHub Release with auto-generated changelog
-
+- Improve Kubernetes error message handling
+- Add a `--output json` / `-o json` flag to the get and blame commands. When selected, all output sections (resource YAML, detected sources, field trace, blame table) are collected and written as a single indented JSON object to stdout instead of human-readable text.
