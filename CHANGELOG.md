@@ -28,6 +28,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Notice printed to stderr when `--log-level=debug` or `--log-level=info` is active
 - Structured logging via `slog` throughout all packages
 - `TextFormatter` - human-readable output with TTY-aware ANSI section headers
+- Enhanced `-A` / `--all-namespaces` support:
+  - Namespace discovery via typed clientset before listing resources
+  - Colored namespace prefixes in list output (8-color palette, deterministic per namespace)
+  - TTY-aware coloring (no ANSI codes when piped)
+  - Graceful handling of RBAC restrictions (403 on namespace list falls back to all-namespaces query)
 - Banner embedded in the binary via `//go:embed`
 - `Makefile` with `build`, `test`, `lint`, and `run` targets
 - `.golangci.yml` with `errcheck`, `govet`, `staticcheck`, and `unused` linters

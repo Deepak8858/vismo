@@ -81,3 +81,72 @@ func TestRenderFieldTrace_WithNote(t *testing.T) {
 		t.Errorf("expected note in output: %s", buf.String())
 	}
 }
+
+func TestRenderResourceList_WithNamespace(t *testing.T) {
+	f, buf := newFormatter()
+	items := []output.ResourceListItem{
+		{Namespace: "production", Name: "api-deployment"},
+		{Namespace: "staging", Name: "web-service"},
+	}
+	f.RenderResourceList(items, true)
+	out := buf.String()
+
+	// Non-TTY output should have namespace/name format without colors
+	if !strings.Contains(out, "production/api-deployment") {
+		t.Errorf("expected production/api-deployment in output: %s", out)
+	}
+	if !strings.Contains(out, "staging/web-service") {
+		t.Errorf("expected staging/web-service in output: %s", out)
+	}
+	// Should not contain ANSI escape codes (buffer is not a TTY)
+	if strings.Contains(out, "\033[") {
+		t.Errorf("non-TTY output should not contain ANSI codes: %s", out)
+	}
+}
+
+func TestRenderResourceList_WithoutNamespace(t *testing.T) {
+	f, buf := newFormatter()
+	items := []output.ResourceListItem{
+		{Namespace: "production", Name: "api-deployment"},
+		{Namespace: "staging", Name: "web-service"},
+	}
+	f.RenderResourceList(items, false)
+	out := buf.String()
+
+	// When showNamespace is false, should only show names
+	if strings.Contains(out, "production/") {
+		t.Errorf("expected no namespace prefix when showNamespace=false: %s", out)
+	}
+	if !strings.Contains(out, "api-deployment") {
+		t.Errorf("expected api-deployment in output: %s", out)
+	}
+	if !strings.Contains(out, "web-service") {
+		t.Errorf("expected web-service in output: %s", out)
+	}
+}
+
+func TestRenderResourceList_ClusterScoped(t *testing.T) {
+	f, buf := newFormatter()
+	items := []output.ResourceListItem{
+		{Namespace: "", Name: "my-node-1"},
+		{Namespace: "", Name: "my-node-2"},
+	}
+	f.RenderResourceList(items, true)
+	out := buf.String()
+
+	// Cluster-scoped resources (no namespace) should just show names
+	if strings.Contains(out, "/my-node") {
+		t.Errorf("cluster-scoped resources should not have namespace prefix: %s", out)
+	}
+	if !strings.Contains(out, "my-node-1") {
+		t.Errorf("expected my-node-1 in output: %s", out)
+	}
+}
+
+func TestRenderResourceList_Empty(t *testing.T) {
+	f, buf := newFormatter()
+	f.RenderResourceList([]output.ResourceListItem{}, true)
+	if buf.String() != "" {
+		t.Errorf("expected empty output for empty list, got: %s", buf.String())
+	}
+}

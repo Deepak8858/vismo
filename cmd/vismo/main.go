@@ -98,9 +98,21 @@ func newGetCmd(cfg *config.Config) *cobra.Command {
 			slog.Info("GVR resolved", "group", gvr.Group, "version", gvr.Version, "resource", gvr.Resource)
 
 			ns := cfg.Namespace
+			showNamespaceInList := false
 			if cfg.AllNamespaces {
 				slog.Debug("--all-namespaces flag set, clearing namespace filter")
 				ns = ""
+				showNamespaceInList = true
+
+				namespaces, err := client.ListAccessibleNamespaces(ctx)
+				if err != nil {
+					return fmt.Errorf("list accessible namespaces: %w", err)
+				}
+				if namespaces != nil {
+					slog.Info("accessible namespaces discovered", "count", len(namespaces), "namespaces", namespaces)
+				} else {
+					slog.Info("namespace listing not permitted, will query across all namespaces")
+				}
 			}
 
 			formatter := output.NewTextFormatter(os.Stdout)
@@ -156,14 +168,15 @@ func newGetCmd(cfg *config.Config) *cobra.Command {
 				return err
 			}
 			slog.Info("list complete", "count", len(list.Items))
+
+			items := make([]output.ResourceListItem, 0, len(list.Items))
 			for _, item := range list.Items {
-				itemNs := item.GetNamespace()
-				if itemNs != "" {
-					fmt.Printf("%s/%s\n", itemNs, item.GetName())
-				} else {
-					fmt.Println(item.GetName())
-				}
+				items = append(items, output.ResourceListItem{
+					Namespace: item.GetNamespace(),
+					Name:      item.GetName(),
+				})
 			}
+			formatter.RenderResourceList(items, showNamespaceInList)
 			return nil
 		},
 	}

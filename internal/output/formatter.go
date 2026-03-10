@@ -9,11 +9,18 @@ import (
 	"github.com/Veinar/vismo/internal/source"
 )
 
+// ResourceListItem represents a resource in a list output.
+type ResourceListItem struct {
+	Namespace string
+	Name      string
+}
+
 // Formatter renders vismo output sections.
 type Formatter interface {
 	RenderResource(yaml []byte)
 	RenderSources(result *source.AnalysisResult)
 	RenderFieldTrace(trace *managedfields.FieldTrace)
+	RenderResourceList(items []ResourceListItem, showNamespace bool)
 }
 
 // TextFormatter renders human-readable text with optional ANSI colouring when stdout is a TTY.
@@ -101,5 +108,22 @@ func (f *TextFormatter) RenderFieldTrace(trace *managedfields.FieldTrace) {
 			fmt.Fprintln(f.w, "   (This is the final owner of the value)")
 		}
 		fmt.Fprintln(f.w)
+	}
+}
+
+// RenderResourceList prints a list of resources with optional colored namespace prefixes.
+// When showNamespace is true and stdout is a TTY, namespaces are colored for visual distinction.
+func (f *TextFormatter) RenderResourceList(items []ResourceListItem, showNamespace bool) {
+	for _, item := range items {
+		if showNamespace && item.Namespace != "" {
+			if f.isTTY {
+				color := ColorForNamespace(item.Namespace)
+				fmt.Fprintf(f.w, "%s%s%s/%s\n", color, item.Namespace, ColorReset, item.Name)
+			} else {
+				fmt.Fprintf(f.w, "%s/%s\n", item.Namespace, item.Name)
+			}
+		} else {
+			fmt.Fprintln(f.w, item.Name)
+		}
 	}
 }

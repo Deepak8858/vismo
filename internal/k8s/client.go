@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"log/slog"
 
+	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
@@ -26,6 +28,7 @@ type ResourceFetcher interface {
 type Client struct {
 	dynamic   dynamic.Interface
 	discovery discovery.DiscoveryInterface
+	clientset kubernetes.Interface
 	cache     map[string]*unstructured.Unstructured
 	mapper    meta.RESTMapper
 }
@@ -72,6 +75,12 @@ func NewClient(kubeconfig string) (*Client, error) {
 	}
 	slog.Debug("discovery client created")
 
+	clientset, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create typed clientset: %w", err)
+	}
+	slog.Debug("typed clientset created")
+
 	slog.Debug("fetching API group resources from cluster (this calls the discovery API)")
 	gr, err := restmapper.GetAPIGroupResources(discClient)
 	if err != nil {
@@ -85,6 +94,7 @@ func NewClient(kubeconfig string) (*Client, error) {
 	return &Client{
 		dynamic:   dynClient,
 		discovery: discClient,
+		clientset: clientset,
 		cache:     make(map[string]*unstructured.Unstructured),
 		mapper:    mapper,
 	}, nil
@@ -152,4 +162,36 @@ func (c *Client) ListResources(ctx context.Context, gvr schema.GroupVersionResou
 // Mapper exposes the REST mapper for GVR resolution.
 func (c *Client) Mapper() meta.RESTMapper {
 	return c.mapper
+}
+
+// NewClientWithClientset creates a Client with a provided clientset for testing.
+func NewClientWithClientset(clientset kubernetes.Interface) *Client {
+	return &Client{
+		clientset: clientset,
+		cache:     make(map[string]*unstructured.Unstructured),
+	}
+}
+
+// ListAccessibleNamespaces returns the list of namespaces the user can access.
+// Returns nil (not an error) when the user lacks permission to list namespaces,
+// allowing callers to fall back to listing resources across all namespaces.
+func (c *Client) ListAccessibleNamespaces(ctx context.Context) ([]string, error) {
+	slog.Debug("listing accessible namespaces")
+
+	nsList, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if errors.IsForbidden(err) {
+			slog.Debug("namespace list forbidden, falling back to all-namespaces query", "err", err)
+			return nil, nil
+		}
+		return nil, fmt.Errorf("list namespaces: %w", err)
+	}
+
+	namespaces := make([]string, 0, len(nsList.Items))
+	for _, ns := range nsList.Items {
+		namespaces = append(namespaces, ns.Name)
+	}
+
+	slog.Debug("accessible namespaces retrieved", "count", len(namespaces))
+	return namespaces, nil
 }
