@@ -36,6 +36,9 @@ func main() {
 		Long:         bannerText + "\nvismo answers: \"Why does this configuration look this way?\"",
 		SilenceUsage: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			if cfg.NoColor {
+				output.SetNoColor(true)
+			}
 			return initLogging(cfg.LogLevel)
 		},
 	}
@@ -44,6 +47,7 @@ func main() {
 	root.PersistentFlags().BoolVarP(&cfg.AllNamespaces, "all-namespaces", "A", false, "All namespaces")
 	root.PersistentFlags().StringVar(&cfg.LogLevel, "log-level", "warn", "Log level (debug, info, warn, error)")
 	root.PersistentFlags().StringVar(&cfg.Kubeconfig, "kubeconfig", "", "Path to kubeconfig (default: $KUBECONFIG or ~/.kube/config)")
+	root.PersistentFlags().BoolVar(&cfg.NoColor, "no-color", false, "Disable ANSI color output")
 
 	root.AddCommand(newGetCmd(cfg))
 	root.AddCommand(newBlameCmd(cfg))

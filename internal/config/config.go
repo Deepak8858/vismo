@@ -8,4 +8,5 @@ type Config struct {
 	LogLevel      string
 	Kubeconfig    string
 	Quiet         bool
+	NoColor       bool
 }

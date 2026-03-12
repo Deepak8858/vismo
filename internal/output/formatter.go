@@ -152,7 +152,7 @@ func (f *TextFormatter) RenderFieldTrace(trace *managedfields.FieldTrace) {
 		)
 		managerLabel := o.Manager
 		if f.isTTY && color != "" {
-			managerLabel = color + o.Manager + ColorReset
+			managerLabel = color + o.Manager + ColorReset()
 		}
 		fmt.Fprintf(f.w, "%d. Manager: '%s'\n", i+1, managerLabel)
 		fmt.Fprintf(f.w, "   Operation: %s\n", o.Operation)
@@ -268,7 +268,7 @@ func (f *TextFormatter) RenderBlame(blames []managedfields.FieldBlame, objData m
 			"color_applied", f.isTTY && color != "",
 		)
 		if f.isTTY && color != "" {
-			fmt.Fprintf(f.w, fmt.Sprintf("%%-%ds  %s%%-%ds%s  %%-%ds  %%s\n", wField, color, wManager, ColorReset, wOp),
+			fmt.Fprintf(f.w, fmt.Sprintf("%%-%ds  %s%%-%ds%s  %%-%ds  %%s\n", wField, color, wManager, ColorReset(), wOp),
 				b.FieldPath, manager, op, ts)
 			continue
 		}
@@ -337,7 +337,7 @@ func (f *TextFormatter) RenderResourceList(items []ResourceListItem, showNamespa
 		if showNamespace && item.Namespace != "" {
 			if f.isTTY {
 				color := ColorForNamespace(item.Namespace)
-				fmt.Fprintf(f.w, "%s%s%s/%s\n", color, item.Namespace, ColorReset, item.Name)
+				fmt.Fprintf(f.w, "%s%s%s/%s\n", color, item.Namespace, ColorReset(), item.Name)
 			} else {
 				fmt.Fprintf(f.w, "%s/%s\n", item.Namespace, item.Name)
 			}

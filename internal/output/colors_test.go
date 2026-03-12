@@ -53,8 +53,28 @@ func TestColorForNamespace_ReturnsValidANSI(t *testing.T) {
 }
 
 func TestColorReset(t *testing.T) {
+	output.SetNoColor(false)
 	expected := "\033[0m"
-	if output.ColorReset != expected {
-		t.Errorf("ColorReset = %q, want %q", output.ColorReset, expected)
+	if output.ColorReset() != expected {
+		t.Errorf("ColorReset() = %q, want %q", output.ColorReset(), expected)
+	}
+
+	output.SetNoColor(true)
+	if output.ColorReset() != "" {
+		t.Errorf("ColorReset() with no-color = %q, want %q", output.ColorReset(), "")
+	}
+	output.SetNoColor(false) // reset for other tests
+}
+
+func TestNoColor(t *testing.T) {
+	output.SetNoColor(true)
+	defer output.SetNoColor(false)
+
+	if output.ColorForNamespace("default") != "" {
+		t.Errorf("ColorForNamespace should return empty string when no-color is set")
+	}
+
+	if output.ColorForManager("helm") != "" {
+		t.Errorf("ColorForManager should return empty string when no-color is set")
 	}
 }
