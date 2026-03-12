@@ -7,4 +7,5 @@ type Config struct {
 	Field         string
 	LogLevel      string
 	Kubeconfig    string
+	Quiet         bool
 }

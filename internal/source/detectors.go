@@ -2,6 +2,7 @@ package source
 
 import (
 	"log/slog"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -21,8 +22,13 @@ func Analyze(obj *unstructured.Unstructured) *AnalysisResult {
 	}{
 		{"Helm", DetectHelm},
 		{"ArgoCD", DetectArgoCD},
-		{"Kustomize", DetectKustomize},
 		{"Flux", DetectFlux},
+		{"Kustomize", DetectKustomize},
+		{"Crossplane", DetectCrossplane},
+		{"CAPI", DetectCAPI},
+		{"OLM", DetectOLM},
+		{"Karpenter", DetectKarpenter},
+		{"ArgoRollouts", DetectArgoRollouts},
 		{"kubectl", DetectKubectl},
 	}
 
@@ -207,4 +213,119 @@ func DetectKubectl(obj *unstructured.Unstructured) *SourceInfo {
 		Type:    SourceKubectl,
 		Details: map[string]string{"source": "last-applied-configuration annotation"},
 	}
+}
+
+// DetectCrossplane checks for Crossplane management markers.
+func DetectCrossplane(obj *unstructured.Unstructured) *SourceInfo {
+	labels := obj.GetLabels()
+	annotations := obj.GetAnnotations()
+	slog.Debug("DetectCrossplane: checking for crossplane.io labels and annotations")
+
+	for k := range labels {
+		if strings.HasPrefix(k, "crossplane.io/") {
+			slog.Debug("DetectCrossplane: found crossplane label", "key", k)
+			return &SourceInfo{
+				Type:    SourceCrossplane,
+				Details: map[string]string{"label": k},
+			}
+		}
+	}
+	if v, ok := annotations["crossplane.io/composition-resource-name"]; ok {
+		slog.Debug("DetectCrossplane: found composition-resource-name annotation", "value", v)
+		return &SourceInfo{
+			Type:    SourceCrossplane,
+			Name:    v,
+			Details: map[string]string{"composition-resource-name": v},
+		}
+	}
+	slog.Debug("DetectCrossplane: no Crossplane markers found")
+	return nil
+}
+
+// DetectArgoRollouts checks for Argo Rollouts management markers.
+func DetectArgoRollouts(obj *unstructured.Unstructured) *SourceInfo {
+	labels := obj.GetLabels()
+	slog.Debug("DetectArgoRollouts: checking managed-by label and ownerReferences",
+		"managed_by", labels["app.kubernetes.io/managed-by"],
+		"owner_refs", len(obj.GetOwnerReferences()),
+	)
+	if labels["app.kubernetes.io/managed-by"] == "argo-rollouts" {
+		slog.Debug("DetectArgoRollouts: found managed-by=argo-rollouts label")
+		return &SourceInfo{
+			Type:    SourceArgoRollouts,
+			Details: map[string]string{"managed-by": "argo-rollouts"},
+		}
+	}
+	for _, ref := range obj.GetOwnerReferences() {
+		if ref.Kind == "Rollout" {
+			slog.Debug("DetectArgoRollouts: found Rollout ownerRef", "name", ref.Name)
+			return &SourceInfo{
+				Type:    SourceArgoRollouts,
+				Name:    ref.Name,
+				Details: map[string]string{"ownerKind": "Rollout", "ownerName": ref.Name},
+			}
+		}
+	}
+	slog.Debug("DetectArgoRollouts: no Argo Rollouts markers found")
+	return nil
+}
+
+// DetectKarpenter checks for Karpenter management markers.
+func DetectKarpenter(obj *unstructured.Unstructured) *SourceInfo {
+	labels := obj.GetLabels()
+	slog.Debug("DetectKarpenter: checking for karpenter.sh labels")
+	for k := range labels {
+		if strings.HasPrefix(k, "karpenter.sh/") {
+			slog.Debug("DetectKarpenter: found karpenter label", "key", k)
+			return &SourceInfo{
+				Type:    SourceKarpenter,
+				Details: map[string]string{"label": k},
+			}
+		}
+	}
+	slog.Debug("DetectKarpenter: no Karpenter markers found")
+	return nil
+}
+
+// DetectCAPI checks for Cluster API management markers.
+func DetectCAPI(obj *unstructured.Unstructured) *SourceInfo {
+	labels := obj.GetLabels()
+	slog.Debug("DetectCAPI: checking for cluster.x-k8s.io labels")
+	for k := range labels {
+		if strings.HasPrefix(k, "cluster.x-k8s.io/") {
+			slog.Debug("DetectCAPI: found CAPI label", "key", k)
+			return &SourceInfo{
+				Type:    SourceCAPI,
+				Details: map[string]string{"label": k},
+			}
+		}
+	}
+	slog.Debug("DetectCAPI: no Cluster API markers found")
+	return nil
+}
+
+// DetectOLM checks for Operator Lifecycle Manager management markers.
+func DetectOLM(obj *unstructured.Unstructured) *SourceInfo {
+	labels := obj.GetLabels()
+	annotations := obj.GetAnnotations()
+	slog.Debug("DetectOLM: checking for operators.coreos.com labels and olm.operatorgroup annotation")
+
+	for k := range labels {
+		if strings.HasPrefix(k, "operators.coreos.com/") {
+			slog.Debug("DetectOLM: found OLM label", "key", k)
+			return &SourceInfo{
+				Type:    SourceOLM,
+				Details: map[string]string{"label": k},
+			}
+		}
+	}
+	if _, ok := annotations["olm.operatorgroup"]; ok {
+		slog.Debug("DetectOLM: found olm.operatorgroup annotation")
+		return &SourceInfo{
+			Type:    SourceOLM,
+			Details: map[string]string{"annotation": "olm.operatorgroup"},
+		}
+	}
+	slog.Debug("DetectOLM: no OLM markers found")
+	return nil
 }

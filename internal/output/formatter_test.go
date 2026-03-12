@@ -185,7 +185,7 @@ func TestRenderBlame_Table(t *testing.T) {
 			HasOwner:  false,
 		},
 	}
-	f.RenderBlame(blames, nil, "", "table")
+	f.RenderBlame(blames, nil, output.ResourceMeta{}, "", "table")
 	out := buf.String()
 
 	if !strings.Contains(out, "Field Blame") {
@@ -193,6 +193,9 @@ func TestRenderBlame_Table(t *testing.T) {
 	}
 	if !strings.Contains(out, "FIELD") || !strings.Contains(out, "MANAGER") {
 		t.Errorf("expected column headers: %s", out)
+	}
+	if !strings.Contains(out, "Age:") {
+		t.Errorf("expected Age: line before table: %s", out)
 	}
 	if !strings.Contains(out, "spec.replicas") {
 		t.Errorf("expected spec.replicas: %s", out)
@@ -210,6 +213,10 @@ func TestRenderBlame_Table(t *testing.T) {
 	if strings.Contains(out, "\033[") {
 		t.Errorf("non-TTY output should not contain ANSI codes: %s", out)
 	}
+	// Zero CreationTimestamp => "Age: unknown"
+	if !strings.Contains(out, "Age: unknown") {
+		t.Errorf("expected 'Age: unknown' in output: %s", out)
+	}
 }
 
 func TestRenderBlame_Table_NoTimestamp(t *testing.T) {
@@ -221,7 +228,7 @@ func TestRenderBlame_Table_NoTimestamp(t *testing.T) {
 			HasOwner:  true,
 		},
 	}
-	f.RenderBlame(blames, nil, "", "table")
+	f.RenderBlame(blames, nil, output.ResourceMeta{}, "", "table")
 	out := buf.String()
 	if !strings.Contains(out, "(no timestamp)") {
 		t.Errorf("expected (no timestamp) in blame table output: %s", out)
@@ -230,7 +237,7 @@ func TestRenderBlame_Table_NoTimestamp(t *testing.T) {
 
 func TestRenderBlame_Table_Note(t *testing.T) {
 	f, buf := newFormatter()
-	f.RenderBlame(nil, nil, "managedFields is empty", "table")
+	f.RenderBlame(nil, nil, output.ResourceMeta{}, "managedFields is empty", "table")
 	out := buf.String()
 	if !strings.Contains(out, "managedFields is empty") {
 		t.Errorf("expected note in output: %s", out)
@@ -262,7 +269,7 @@ func TestRenderBlame_Annotated(t *testing.T) {
 			},
 		},
 	}
-	f.RenderBlame(blames, objData, "", "annotated")
+	f.RenderBlame(blames, objData, output.ResourceMeta{}, "", "annotated")
 	out := buf.String()
 
 	if !strings.Contains(out, "Field Blame (annotated)") {
@@ -288,9 +295,41 @@ func TestRenderBlame_Annotated(t *testing.T) {
 
 func TestRenderBlame_Annotated_Note(t *testing.T) {
 	f, buf := newFormatter()
-	f.RenderBlame(nil, nil, "managedFields is empty", "annotated")
+	f.RenderBlame(nil, nil, output.ResourceMeta{}, "managedFields is empty", "annotated")
 	out := buf.String()
 	if !strings.Contains(out, "managedFields is empty") {
 		t.Errorf("expected note in annotated output: %s", out)
+	}
+}
+
+func TestRenderBlame_Table_Quiet(t *testing.T) {
+	buf := &bytes.Buffer{}
+	f := output.NewTextFormatter(buf)
+	f.SetQuiet(true)
+	blames := []managedfields.FieldBlame{
+		{FieldPath: "spec.replicas", Owner: managedfields.FieldOwner{Manager: "helm", Operation: "Apply"}, HasOwner: true},
+	}
+	f.RenderBlame(blames, nil, output.ResourceMeta{}, "", "table")
+	out := buf.String()
+	if strings.Contains(out, "Field Blame") {
+		t.Errorf("quiet mode should suppress header, got: %s", out)
+	}
+	if !strings.Contains(out, "spec.replicas") {
+		t.Errorf("expected blame content in quiet mode: %s", out)
+	}
+}
+
+func TestRenderBlame_Annotated_Quiet(t *testing.T) {
+	buf := &bytes.Buffer{}
+	f := output.NewTextFormatter(buf)
+	f.SetQuiet(true)
+	objData := map[string]interface{}{"spec": map[string]interface{}{"replicas": int64(3)}}
+	blames := []managedfields.FieldBlame{
+		{FieldPath: "spec.replicas", Owner: managedfields.FieldOwner{Manager: "helm", Operation: "Apply"}, HasOwner: true},
+	}
+	f.RenderBlame(blames, objData, output.ResourceMeta{}, "", "annotated")
+	out := buf.String()
+	if strings.Contains(out, "Field Blame") {
+		t.Errorf("quiet mode should suppress header, got: %s", out)
 	}
 }

@@ -6,7 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
-## [Unreleased]
+## [1.1.0] - 2026-03-12
+
+### Added
+
+- `--quiet` / `-q` flag for the blame command to suppress output headers - useful when piping to scripts (#28)
+- Resource AGE printed once above the blame table (#24)
+- Repeatable `--field` prefix filter for blame output to narrow results to a specific field subtree (#9)
+- `--manager` filter to restrict blame output to entries from a named manager
+- `--diff-applied` flag to diff the live resource state against `kubectl.kubernetes.io/last-applied-configuration`, highlighting configuration drift (#7)
+- ownerReferences chain fallback when `managedFields` is empty, rendered as an indented ownership tree
+- Source detectors for Crossplane (#25), Argo Rollouts (#17), Karpenter (#18), Cluster API (#26), and OLM (#30)
+- Unit tests for `ParseResourceArg` (#4)
+- Integration test skeleton using `envtest` with server-side apply (#31)
+
+### Fixed
+
+- Detector evaluation order: most-declarative detectors (Crossplane, Argo Rollouts, …) are now checked before the generic kubectl fallback
+- `--diff-applied` array flattening now uses `[name=x]` discriminators to correctly match list items
+
+---
+
+## [1.0.0] - 2026-03-11
 
 ### Added
 

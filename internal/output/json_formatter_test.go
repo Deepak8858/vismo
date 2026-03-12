@@ -124,7 +124,7 @@ func TestJSONFormatter_RenderBlame(t *testing.T) {
 			HasOwner:  true,
 		},
 		{FieldPath: "metadata.name", HasOwner: false},
-	}, nil, "", "table")
+	}, nil, output.ResourceMeta{}, "", "table")
 	f.Flush()
 
 	var out map[string]interface{}

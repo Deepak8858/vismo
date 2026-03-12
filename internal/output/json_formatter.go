@@ -40,13 +40,37 @@ type jsonBlameEntry struct {
 	HasOwner  bool            `json:"hasOwner"`
 }
 
+type jsonOwnerChainEntry struct {
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	Namespace  string `json:"namespace,omitempty"`
+	UID        string `json:"uid"`
+	APIVersion string `json:"apiVersion"`
+}
+
+type jsonDiffApplied struct {
+	Added   []string        `json:"added,omitempty"`
+	Changed []jsonDiffEntry `json:"changed,omitempty"`
+	Removed []string        `json:"removed,omitempty"`
+	Note    string          `json:"note,omitempty"`
+}
+
+type jsonDiffEntry struct {
+	FieldPath    string      `json:"fieldPath"`
+	LiveValue    interface{} `json:"liveValue"`
+	AppliedValue interface{} `json:"appliedValue"`
+}
+
 type jsonOutput struct {
-	Resource   interface{}        `json:"resource,omitempty"`
-	Items      []ResourceListItem `json:"items,omitempty"`
-	Sources    []jsonSource       `json:"sources,omitempty"`
-	FieldTrace *jsonFieldTrace    `json:"fieldTrace,omitempty"`
-	Blame      []jsonBlameEntry   `json:"blame,omitempty"`
-	Note       string             `json:"note,omitempty"`
+	Resource    interface{}           `json:"resource,omitempty"`
+	Items       []ResourceListItem    `json:"items,omitempty"`
+	Sources     []jsonSource          `json:"sources,omitempty"`
+	FieldTrace  *jsonFieldTrace       `json:"fieldTrace,omitempty"`
+	Blame       []jsonBlameEntry      `json:"blame,omitempty"`
+	Age         string                `json:"age,omitempty"`
+	Note        string                `json:"note,omitempty"`
+	OwnerChain  []jsonOwnerChainEntry `json:"ownerChain,omitempty"`
+	DiffApplied *jsonDiffApplied      `json:"diffApplied,omitempty"`
 }
 
 // JSONFormatter collects output sections and writes a single JSON object on Flush.
@@ -137,11 +161,20 @@ func (f *JSONFormatter) RenderResourceList(items []ResourceListItem, showNamespa
 
 // RenderBlame stores field-by-field ownership data. The outputFmt parameter is ignored for JSON;
 // the full blame slice is always serialised.
-func (f *JSONFormatter) RenderBlame(blames []managedfields.FieldBlame, objData map[string]interface{}, note string, outputFmt string) {
+func (f *JSONFormatter) RenderBlame(blames []managedfields.FieldBlame, objData map[string]interface{}, meta ResourceMeta, note string, outputFmt string) {
 	slog.Debug("JSONFormatter.RenderBlame called",
 		"fields", len(blames),
 		"has_note", note != "",
 	)
+
+	// Compute age
+	age := "unknown"
+	if !meta.CreationTimestamp.IsZero() {
+		age = formatAge(time.Since(meta.CreationTimestamp))
+	}
+	slog.Debug("JSONFormatter.RenderBlame: resource age computed", "age", age, "creation_timestamp", meta.CreationTimestamp)
+	f.out.Age = age
+
 	result := make([]jsonBlameEntry, 0, len(blames))
 	for _, b := range blames {
 		entry := jsonBlameEntry{
@@ -158,4 +191,56 @@ func (f *JSONFormatter) RenderBlame(blames []managedfields.FieldBlame, objData m
 	if note != "" {
 		f.out.Note = note
 	}
+}
+
+// RenderOwnerChain stores the ownerReferences chain.
+func (f *JSONFormatter) RenderOwnerChain(chain []managedfields.OwnerChainEntry, subjectKind, subjectName string) {
+	slog.Debug("JSONFormatter.RenderOwnerChain called",
+		"subject_kind", subjectKind,
+		"subject_name", subjectName,
+		"count", len(chain),
+	)
+	entries := make([]jsonOwnerChainEntry, 0, len(chain))
+	for _, e := range chain {
+		entries = append(entries, jsonOwnerChainEntry{
+			Kind:       e.Kind,
+			Name:       e.Name,
+			Namespace:  e.Namespace,
+			UID:        e.UID,
+			APIVersion: e.APIVersion,
+		})
+	}
+	f.out.OwnerChain = entries
+}
+
+// RenderDiffApplied stores the diff between live state and last-applied-configuration.
+func (f *JSONFormatter) RenderDiffApplied(result *managedfields.DiffAppliedResult, note string) {
+	slog.Debug("JSONFormatter.RenderDiffApplied called", "has_result", result != nil, "note", note)
+	if note != "" {
+		slog.Debug("JSONFormatter.RenderDiffApplied: note path taken", "note", note)
+		f.out.DiffApplied = &jsonDiffApplied{Note: note}
+		return
+	}
+	if result == nil {
+		slog.Debug("JSONFormatter.RenderDiffApplied: no result (annotation absent)")
+		f.out.DiffApplied = &jsonDiffApplied{Note: "last-applied-configuration annotation not found"}
+		return
+	}
+	slog.Debug("JSONFormatter.RenderDiffApplied: storing diff",
+		"added", len(result.Added),
+		"changed", len(result.Changed),
+		"removed", len(result.Removed),
+	)
+	d := &jsonDiffApplied{
+		Added:   result.Added,
+		Removed: result.Removed,
+	}
+	for _, c := range result.Changed {
+		d.Changed = append(d.Changed, jsonDiffEntry{
+			FieldPath:    c.FieldPath,
+			LiveValue:    c.LiveValue,
+			AppliedValue: c.AppliedValue,
+		})
+	}
+	f.out.DiffApplied = d
 }

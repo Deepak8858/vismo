@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Veinar/vismo/internal/managedfields"
 	"github.com/Veinar/vismo/internal/source"
@@ -18,19 +19,43 @@ type ResourceListItem struct {
 	Name      string
 }
 
+// ResourceMeta carries object-level metadata for output rendering.
+type ResourceMeta struct {
+	Name              string
+	Namespace         string
+	CreationTimestamp time.Time
+}
+
+// formatAge formats a duration as a human-readable age string (e.g. "<1m", "34m", "5h", "3d").
+func formatAge(d time.Duration) string {
+	if d < time.Minute {
+		return "<1m"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	if d < 48*time.Hour {
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}
+
 // Formatter renders vismo output sections.
 type Formatter interface {
 	RenderResource(yaml []byte)
 	RenderSources(result *source.AnalysisResult)
 	RenderFieldTrace(trace *managedfields.FieldTrace)
 	RenderResourceList(items []ResourceListItem, showNamespace bool)
-	RenderBlame(blames []managedfields.FieldBlame, objData map[string]interface{}, note string, outputFmt string)
+	RenderBlame(blames []managedfields.FieldBlame, objData map[string]interface{}, meta ResourceMeta, note string, outputFmt string)
+	RenderOwnerChain(chain []managedfields.OwnerChainEntry, subjectKind, subjectName string)
+	RenderDiffApplied(result *managedfields.DiffAppliedResult, note string)
 }
 
 // TextFormatter renders human-readable text with optional ANSI colouring when stdout is a TTY.
 type TextFormatter struct {
 	w     io.Writer
 	isTTY bool
+	quiet bool
 }
 
 // NewTextFormatter creates a TextFormatter writing to w.
@@ -45,7 +70,15 @@ func NewTextFormatter(w io.Writer) *TextFormatter {
 	return &TextFormatter{w: w, isTTY: tty}
 }
 
+// SetQuiet enables or disables quiet mode (suppresses output headers).
+func (f *TextFormatter) SetQuiet(q bool) {
+	f.quiet = q
+}
+
 func (f *TextFormatter) header(title string) {
+	if f.quiet {
+		return
+	}
 	if f.isTTY {
 		fmt.Fprintf(f.w, "\033[1;36m─── %s ───\033[0m\n", title)
 	} else {
@@ -98,7 +131,9 @@ func (f *TextFormatter) RenderFieldTrace(trace *managedfields.FieldTrace) {
 	} else {
 		fmt.Fprintln(f.w, "Final Value: (not set)")
 	}
-	fmt.Fprintln(f.w)
+	if !f.quiet {
+		fmt.Fprintln(f.w)
+	}
 
 	if trace.Note != "" {
 		slog.Debug("RenderFieldTrace: note path taken, skipping owner list", "note", trace.Note)
@@ -139,7 +174,7 @@ func (f *TextFormatter) RenderFieldTrace(trace *managedfields.FieldTrace) {
 // RenderBlame prints a field-by-field ownership map derived from managedFields.
 // outputFmt is "table" (default) or "annotated".
 // note is printed instead of the table/tree when managedFields is empty.
-func (f *TextFormatter) RenderBlame(blames []managedfields.FieldBlame, objData map[string]interface{}, note string, outputFmt string) {
+func (f *TextFormatter) RenderBlame(blames []managedfields.FieldBlame, objData map[string]interface{}, meta ResourceMeta, note string, outputFmt string) {
 	slog.Debug("RenderBlame called",
 		"fields", len(blames),
 		"has_note", note != "",
@@ -152,7 +187,9 @@ func (f *TextFormatter) RenderBlame(blames []managedfields.FieldBlame, objData m
 	} else {
 		f.header("Field Blame")
 	}
-	fmt.Fprintln(f.w)
+	if !f.quiet {
+		fmt.Fprintln(f.w)
+	}
 
 	if note != "" {
 		slog.Debug("RenderBlame: note path taken, skipping output", "note", note)
@@ -170,13 +207,21 @@ func (f *TextFormatter) RenderBlame(blames []managedfields.FieldBlame, objData m
 		return
 	}
 
-	// Table mode - compute column widths first.
+	// Table mode - print resource age once, then compute column widths.
 	const (
 		hField     = "FIELD"
 		hManager   = "MANAGER"
 		hOperation = "OPERATION"
 		hTimestamp = "TIMESTAMP"
 	)
+
+	age := "unknown"
+	if !meta.CreationTimestamp.IsZero() {
+		age = formatAge(time.Since(meta.CreationTimestamp))
+	}
+	slog.Debug("RenderBlame: resource age computed", "age", age, "creation_timestamp", meta.CreationTimestamp)
+	fmt.Fprintf(f.w, "Age: %s\n\n", age)
+
 	wField, wManager, wOp := len(hField), len(hManager), len(hOperation)
 	for _, b := range blames {
 		if l := len(b.FieldPath); l > wField {
@@ -299,5 +344,92 @@ func (f *TextFormatter) RenderResourceList(items []ResourceListItem, showNamespa
 		} else {
 			fmt.Fprintln(f.w, item.Name)
 		}
+	}
+}
+
+// RenderOwnerChain prints the ownerReferences chain as a tree rooted at the subject resource.
+func (f *TextFormatter) RenderOwnerChain(chain []managedfields.OwnerChainEntry, subjectKind, subjectName string) {
+	slog.Debug("RenderOwnerChain called",
+		"subject_kind", subjectKind,
+		"subject_name", subjectName,
+		"chain_length", len(chain),
+		"tty", f.isTTY,
+	)
+	f.header("Owner Chain (fallback)")
+	if len(chain) == 0 {
+		slog.Debug("RenderOwnerChain: no ownerReferences present")
+		fmt.Fprintln(f.w, "  (no ownerReferences found)")
+		return
+	}
+	fmt.Fprintf(f.w, "%s/%s\n", subjectKind, subjectName)
+	for i, e := range chain {
+		connector := "├──"
+		if i == len(chain)-1 {
+			connector = "└──"
+		}
+		slog.Debug("RenderOwnerChain: rendering entry",
+			"index", i,
+			"kind", e.Kind,
+			"name", e.Name,
+			"api_version", e.APIVersion,
+		)
+		fmt.Fprintf(f.w, "%s %s/%s  (%s)\n", connector, e.Kind, e.Name, e.APIVersion)
+		fmt.Fprintf(f.w, "     UID: %s\n", e.UID)
+	}
+	fmt.Fprintln(f.w)
+}
+
+// RenderDiffApplied prints the diff between live state and last-applied-configuration.
+func (f *TextFormatter) RenderDiffApplied(result *managedfields.DiffAppliedResult, note string) {
+	slog.Debug("RenderDiffApplied called",
+		"has_result", result != nil,
+		"has_note", note != "",
+	)
+	f.header("Diff vs Last Applied")
+	fmt.Fprintln(f.w)
+
+	if note != "" {
+		slog.Debug("RenderDiffApplied: note path taken", "note", note)
+		fmt.Fprintf(f.w, "Note: %s\n", note)
+		return
+	}
+	if result == nil {
+		slog.Debug("RenderDiffApplied: no result (annotation absent)")
+		fmt.Fprintln(f.w, "Note: last-applied-configuration annotation not found - resource may be managed via server-side apply or a GitOps tool")
+		return
+	}
+
+	slog.Debug("RenderDiffApplied: rendering diff",
+		"added", len(result.Added),
+		"changed", len(result.Changed),
+		"removed", len(result.Removed),
+	)
+
+	if len(result.Added) == 0 && len(result.Changed) == 0 && len(result.Removed) == 0 {
+		slog.Debug("RenderDiffApplied: no differences found")
+		fmt.Fprintln(f.w, "  (no differences)")
+		return
+	}
+
+	if len(result.Added) > 0 {
+		fmt.Fprintln(f.w, "Added (in live, not in last-applied):")
+		for _, p := range result.Added {
+			fmt.Fprintf(f.w, "  + %s\n", p)
+		}
+		fmt.Fprintln(f.w)
+	}
+	if len(result.Changed) > 0 {
+		fmt.Fprintln(f.w, "Changed:")
+		for _, c := range result.Changed {
+			fmt.Fprintf(f.w, "  ~ %s: %v → %v\n", c.FieldPath, c.AppliedValue, c.LiveValue)
+		}
+		fmt.Fprintln(f.w)
+	}
+	if len(result.Removed) > 0 {
+		fmt.Fprintln(f.w, "Removed (in last-applied, not in live):")
+		for _, p := range result.Removed {
+			fmt.Fprintf(f.w, "  - %s\n", p)
+		}
+		fmt.Fprintln(f.w)
 	}
 }

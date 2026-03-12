@@ -195,3 +195,112 @@ func TestAnalyze(t *testing.T) {
 		t.Errorf("expected 2 sources, got %d: %+v", len(result.Sources), result.Sources)
 	}
 }
+
+func TestDetectCrossplane(t *testing.T) {
+	t.Run("crossplane label", func(t *testing.T) {
+		obj := makeObj(map[string]string{"crossplane.io/composite": "my-composite"}, nil)
+		si := source.DetectCrossplane(obj)
+		if si == nil {
+			t.Fatal("expected SourceInfo, got nil")
+		}
+		if si.Type != source.SourceCrossplane {
+			t.Errorf("type = %q, want %q", si.Type, source.SourceCrossplane)
+		}
+	})
+	t.Run("composition annotation", func(t *testing.T) {
+		obj := makeObj(nil, map[string]string{"crossplane.io/composition-resource-name": "my-resource"})
+		si := source.DetectCrossplane(obj)
+		if si == nil {
+			t.Fatal("expected SourceInfo, got nil")
+		}
+	})
+	t.Run("not crossplane", func(t *testing.T) {
+		obj := makeObj(map[string]string{"app": "foo"}, nil)
+		if si := source.DetectCrossplane(obj); si != nil {
+			t.Errorf("expected nil, got %+v", si)
+		}
+	})
+}
+
+func TestDetectArgoRollouts(t *testing.T) {
+	t.Run("managed-by label", func(t *testing.T) {
+		obj := makeObj(map[string]string{"app.kubernetes.io/managed-by": "argo-rollouts"}, nil)
+		si := source.DetectArgoRollouts(obj)
+		if si == nil {
+			t.Fatal("expected SourceInfo, got nil")
+		}
+		if si.Type != source.SourceArgoRollouts {
+			t.Errorf("type = %q, want %q", si.Type, source.SourceArgoRollouts)
+		}
+	})
+	t.Run("not argo rollouts", func(t *testing.T) {
+		obj := makeObj(map[string]string{"app": "foo"}, nil)
+		if si := source.DetectArgoRollouts(obj); si != nil {
+			t.Errorf("expected nil, got %+v", si)
+		}
+	})
+}
+
+func TestDetectKarpenter(t *testing.T) {
+	t.Run("karpenter label", func(t *testing.T) {
+		obj := makeObj(map[string]string{"karpenter.sh/nodepool": "default"}, nil)
+		si := source.DetectKarpenter(obj)
+		if si == nil {
+			t.Fatal("expected SourceInfo, got nil")
+		}
+		if si.Type != source.SourceKarpenter {
+			t.Errorf("type = %q, want %q", si.Type, source.SourceKarpenter)
+		}
+	})
+	t.Run("not karpenter", func(t *testing.T) {
+		obj := makeObj(map[string]string{"app": "foo"}, nil)
+		if si := source.DetectKarpenter(obj); si != nil {
+			t.Errorf("expected nil, got %+v", si)
+		}
+	})
+}
+
+func TestDetectCAPI(t *testing.T) {
+	t.Run("capi label", func(t *testing.T) {
+		obj := makeObj(map[string]string{"cluster.x-k8s.io/cluster-name": "my-cluster"}, nil)
+		si := source.DetectCAPI(obj)
+		if si == nil {
+			t.Fatal("expected SourceInfo, got nil")
+		}
+		if si.Type != source.SourceCAPI {
+			t.Errorf("type = %q, want %q", si.Type, source.SourceCAPI)
+		}
+	})
+	t.Run("not capi", func(t *testing.T) {
+		obj := makeObj(map[string]string{"app": "foo"}, nil)
+		if si := source.DetectCAPI(obj); si != nil {
+			t.Errorf("expected nil, got %+v", si)
+		}
+	})
+}
+
+func TestDetectOLM(t *testing.T) {
+	t.Run("olm label", func(t *testing.T) {
+		obj := makeObj(map[string]string{"operators.coreos.com/my-operator.my-ns": ""}, nil)
+		si := source.DetectOLM(obj)
+		if si == nil {
+			t.Fatal("expected SourceInfo, got nil")
+		}
+		if si.Type != source.SourceOLM {
+			t.Errorf("type = %q, want %q", si.Type, source.SourceOLM)
+		}
+	})
+	t.Run("olm annotation", func(t *testing.T) {
+		obj := makeObj(nil, map[string]string{"olm.operatorgroup": "my-og"})
+		si := source.DetectOLM(obj)
+		if si == nil {
+			t.Fatal("expected SourceInfo, got nil")
+		}
+	})
+	t.Run("not olm", func(t *testing.T) {
+		obj := makeObj(map[string]string{"app": "foo"}, nil)
+		if si := source.DetectOLM(obj); si != nil {
+			t.Errorf("expected nil, got %+v", si)
+		}
+	})
+}

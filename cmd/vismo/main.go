@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -126,7 +127,9 @@ func newGetCmd(cfg *config.Config) *cobra.Command {
 				defer jf.Flush()
 				formatter = jf
 			case "text", "":
-				formatter = output.NewTextFormatter(os.Stdout)
+				tf := output.NewTextFormatter(os.Stdout)
+				tf.SetQuiet(cfg.Quiet)
+				formatter = tf
 			default:
 				return fmt.Errorf("unknown output format %q - use text or json", outputFormat)
 			}
@@ -201,11 +204,15 @@ func newGetCmd(cfg *config.Config) *cobra.Command {
 
 	cmd.Flags().StringVar(&fieldPath, "field", "", "Field path to trace ownership (e.g. spec.replicas)")
 	cmd.Flags().StringVarP(&outputFormat, "output", "o", "text", "Output format: text or json")
+	cmd.Flags().BoolVarP(&cfg.Quiet, "quiet", "q", false, "Suppress output headers")
 	return cmd
 }
 
 func newBlameCmd(cfg *config.Config) *cobra.Command {
 	var outputFmt string
+	var blameFields []string
+	var diffApplied bool
+	var managerFilter string
 
 	cmd := &cobra.Command{
 		Use:   "blame <resource>/<name>",
@@ -253,10 +260,30 @@ func newBlameCmd(cfg *config.Config) *cobra.Command {
 				return fmt.Errorf("blame resource: %w", err)
 			}
 
+			if len(blameFields) > 0 {
+				slog.Debug("filtering blame by field prefix", "prefixes", blameFields)
+				blames = filterBlames(blames, blameFields)
+			}
+			if managerFilter != "" {
+				slog.Debug("filtering blame by manager", "manager", managerFilter)
+				blames = filterBlamesByManager(blames, managerFilter)
+			}
+
 			note := ""
 			if blames == nil {
 				note = "managedFields is empty - ownership data unavailable (cluster may have server-side apply disabled)"
 			}
+
+			meta := output.ResourceMeta{
+				Name:              obj.GetName(),
+				Namespace:         obj.GetNamespace(),
+				CreationTimestamp: obj.GetCreationTimestamp().Time,
+			}
+			slog.Debug("blame: resource meta built",
+				"name", meta.Name,
+				"namespace", meta.Namespace,
+				"creation_timestamp", meta.CreationTimestamp,
+			)
 
 			var formatter output.Formatter
 			switch outputFmt {
@@ -265,15 +292,66 @@ func newBlameCmd(cfg *config.Config) *cobra.Command {
 				defer jf.Flush()
 				formatter = jf
 			default:
-				formatter = output.NewTextFormatter(os.Stdout)
+				tf := output.NewTextFormatter(os.Stdout)
+				tf.SetQuiet(cfg.Quiet)
+				formatter = tf
 			}
-			formatter.RenderBlame(blames, obj.Object, note, outputFmt)
+			formatter.RenderBlame(blames, obj.Object, meta, note, outputFmt)
+
+			if blames == nil {
+				slog.Debug("blame: managedFields empty, attempting ownerReferences fallback")
+				chain := managedfields.WalkOwnerChain(obj)
+				if len(chain) > 0 {
+					slog.Debug("blame: owner chain found, rendering", "chain_length", len(chain))
+					formatter.RenderOwnerChain(chain, obj.GetKind(), obj.GetName())
+				} else {
+					slog.Debug("blame: no ownerReferences found either")
+				}
+			}
+
+			if diffApplied {
+				slog.Debug("blame: --diff-applied requested, running diff")
+				diff, err := managedfields.DiffApplied(obj)
+				if err != nil {
+					return fmt.Errorf("diff applied: %w", err)
+				}
+				slog.Debug("blame: diff-applied complete", "has_diff", diff != nil)
+				formatter.RenderDiffApplied(diff, "")
+			}
+
 			return nil
 		},
 	}
 
 	cmd.Flags().StringVarP(&outputFmt, "output", "o", "table", "Output format: table, annotated, or json")
+	cmd.Flags().BoolVarP(&cfg.Quiet, "quiet", "q", false, "Suppress output headers")
+	cmd.Flags().StringArrayVar(&blameFields, "field", nil, "Filter blame to fields matching prefix (repeatable)")
+	cmd.Flags().BoolVar(&diffApplied, "diff-applied", false, "Diff live state vs last-applied-configuration")
+	cmd.Flags().StringVar(&managerFilter, "manager", "", "Filter blame to fields owned by this manager")
 	return cmd
+}
+
+func filterBlames(blames []managedfields.FieldBlame, prefixes []string) []managedfields.FieldBlame {
+	filtered := blames[:0:0]
+	for _, b := range blames {
+		for _, p := range prefixes {
+			if strings.HasPrefix(b.FieldPath, p) {
+				filtered = append(filtered, b)
+				break
+			}
+		}
+	}
+	return filtered
+}
+
+func filterBlamesByManager(blames []managedfields.FieldBlame, manager string) []managedfields.FieldBlame {
+	filtered := blames[:0:0]
+	for _, b := range blames {
+		if b.HasOwner && b.Owner.Manager == manager {
+			filtered = append(filtered, b)
+		}
+	}
+	return filtered
 }
 
 func initLogging(level string) error {
