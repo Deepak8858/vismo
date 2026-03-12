@@ -32,6 +32,7 @@ func main() {
 
 	root := &cobra.Command{
 		Use:          "vismo",
+		Version:      Version,
 		Short:        "Kubernetes configuration origin tracer",
 		Long:         bannerText + "\nvismo answers: \"Why does this configuration look this way?\"",
 		SilenceUsage: true,
